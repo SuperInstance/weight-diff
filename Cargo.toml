@@ -1,0 +1,22 @@
+[package]
+name = "weight-diff"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+license = "MIT OR Apache-2.0"
+description = "Tensor-by-tensor diff of two GGUF model files: streaming SHA-256, exact numeric stats for f32/f16/bf16, per-block diff for quantized tensors, metadata diff, JSON reports"
+repository = "https://github.com/SuperInstance/weight-diff"
+documentation = "https://docs.rs/weight-diff"
+readme = "README.md"
+keywords = ["gguf", "llama", "diff", "weights", "model-merge"]
+categories = ["command-line-utilities", "science"]
+
+[dependencies]
+gguf-mmap = "0.1.2"
+
+[[bin]]
+name = "weight-diff"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2
