@@ -13,6 +13,17 @@ Clean-room Rust implementation (2026-12-30, Jetson Thor) of tensor-by-tensor GGU
   JSON schema, diff-style exit codes) follows from gguf-mmap's API and fleet conventions.
 - **Validation**: synthetic golden files + real multi-GB fixtures owned locally (nothing
   redistributed).
+- **0.3.0 census dequantization** (`src/census.rs`): the q4_0/q5_0/q8_0/q4_K/q5_K/q6_K block
+  layouts and decode semantics implement the formats as published in the GGUF/GGML quantization
+  documentation, using the same compiled block-size table `gguf-mmap`'s `DType` carries
+  (`ggml-common.h` `sizeof(block_*)` values). No upstream C source was cloned, read into a
+  transcriber, or translated; correctness is pinned by hand-computed per-format unit KATs, an
+  independent numpy-style q4_0 oracle test, and the exact per-tensor reproduction of fleet
+  experiment #14's independent numpy census over the sft1↔sft2 pair (238 tensors,
+  49,672,313 differing bytes, byte-exact name+count match).
+- **0.3.0 byte-identity pin**: `tests/golden/report-0.2.0.json` was produced by the tagged
+  v0.2.0 build (`git worktree` at tag v0.2.0) running its own CLI over the committed fixture
+  pair; the 0.3 test suite asserts byte equality with flags absent.
 
 MIT OR Apache-2.0. If a future version translates Aero-by-AI code directly, that version will
 be AGPL-or-MIT-per-source and this file will say so.

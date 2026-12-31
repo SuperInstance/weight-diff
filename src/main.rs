@@ -9,6 +9,13 @@ const HELP: &str = "weight-diff A.gguf B.gguf [options]
   --only-changed    text mode: list only differing tensors (default)
   --all             text mode: list every tensor
   --no-numeric      skip f32/f16/bf16 numeric stats (byte+block compare only)
+  --numeric         quantized numeric census (0.3): dequantized per-block delta
+                    stats for every DIFFERING tensor (adds 'numeric' JSON
+                    section + RESULT line; unsupported dtypes reported skipped)
+  --block-digests   per-block sha256 of differing blocks of differing tensors
+                    (adds 'block_digests' JSON section + RESULT line)
+  --block-digests-max N
+                    cap on digest entries per tensor (default 1000)
   --meta-only       compare metadata only; skip tensor data
   --chunk-mib N     streaming chunk size (default 8)
 
@@ -21,7 +28,17 @@ fn main() -> ExitCode {
         eprint!("{HELP}");
         return ExitCode::from(2);
     }
-    let positional: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    // positional paths: everything not a flag, and not the value slot of a
+    // valued flag (--chunk-mib / --block-digests-max). Pre-existing 0.2 quirk
+    // kept honest: `weight-diff a b --chunk-mib 4` used to see three positionals.
+    const VALUED: [&str; 2] = ["--chunk-mib", "--block-digests-max"];
+    let mut skip_value = false;
+    let mut positional: Vec<&String> = Vec::new();
+    for a in &args {
+        if skip_value { skip_value = false; continue; }
+        if VALUED.contains(&a.as_str()) { skip_value = true; continue; }
+        if !a.starts_with("--") { positional.push(a); }
+    }
     if positional.len() != 2 {
         eprintln!("error: need exactly two GGUF paths");
         eprint!("{HELP}");
@@ -33,6 +50,13 @@ fn main() -> ExitCode {
     if let Some(i) = args.iter().position(|a| a == "--chunk-mib") {
         if let Some(v) = args.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
             opts.chunk_bytes = v.max(1) << 20;
+        }
+    }
+    if args.iter().any(|a| a == "--numeric") { opts.quant_census = true; }
+    if args.iter().any(|a| a == "--block-digests") { opts.block_digests = true; }
+    if let Some(i) = args.iter().position(|a| a == "--block-digests-max") {
+        if let Some(v) = args.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
+            opts.block_digests_max = v;
         }
     }
     let json = args.iter().any(|a| a == "--json");
@@ -78,7 +102,40 @@ fn main() -> ExitCode {
             }
             println!();
         }
+        if opts.quant_census {
+            if report.data_compared {
+                println!("## numeric census: tensors={} bytes_differing={} skipped={}",
+                    report.numeric_tensors(), report.numeric_bytes_differing().unwrap_or(0), report.numeric_skipped());
+                for t in &report.tensors {
+                    if t.status == weight_diff::TensorStatus::BytesDiffer {
+                        if let Some(c) = &t.census {
+                            if !c.supported {
+                                println!("NUMERIC skipped {} dtype {} (numeric: skipped {})",
+                                    t.name, c.dtype_code, t.dtype_a);
+                            }
+                        }
+                    }
+                }
+            } else {
+                println!("## numeric census: not computed (meta_only)");
+            }
+        }
+        if opts.block_digests && !report.data_compared {
+            println!("## block digests: not computed (meta_only)");
+        }
         println!("## verdict: {}", if report.any_differences() { "DIFFERENCES" } else { "IDENTICAL" });
+        // 0.3.0 RESULT lines (family convention, text mode only, and only
+        // when the opt-in flags ran — flagless output stays 0.2-identical).
+        if opts.quant_census {
+            println!("RESULT numeric_tensors={} numeric_skipped={} numeric_bytes_differing={}",
+                report.numeric_tensors(), report.numeric_skipped(),
+                report.numeric_bytes_differing().unwrap_or(0));
+        }
+        if opts.block_digests {
+            println!("RESULT block_digest_tensors={} block_digest_entries={} block_digest_truncated={} block_digests_max={}",
+                report.digest_tensor_count().unwrap_or(0), report.digest_entry_count().unwrap_or(0),
+                report.digest_truncated_count().unwrap_or(0), opts.block_digests_max);
+        }
     }
     if report.any_differences() { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }

@@ -14,7 +14,18 @@ Per tensor you get:
 - **metadata diff** — keys added, removed, changed (rendered values);
 - **whole-file content digests** (0.2.0) — `a_sha256` / `b_sha256` in the report and JSON
   (streaming, 1 MiB chunks) anchor a diff by content, not path; `null` with `--meta-only`,
-  which stays a fast catalog check.
+  which stays a fast catalog check;
+- **quantized numeric census** (0.3.0, `--numeric`) — per differing tensor: exact
+  differing-block/byte counts and **dequantized** delta stats (`mean_abs`/`max_abs`/`rmse`,
+  f64) plus a per-dtype grouping; q4_0/q5_0/q8_0/q4_K/q5_K/q6_K/f16/f32/bf16 supported,
+  anything else honestly reported `numeric: skipped <dtype>`. Streaming — one tensor and
+  one chunk pair in RAM at a time; blocks never span a chunk because chunks are
+  block-aligned. `--json` gains a `numeric` tail section; text mode a `## numeric census`
+  summary + `RESULT numeric_tensors=N` line;
+- **per-block digests** (0.3.0, `--block-digests`) — SHA-256 of each **differing block**
+  of each differing tensor (equal blocks implied), first `--block-digests-max N` per tensor
+  (default 1000) with an exact differing count + `truncated` flag. Opt-in by design: per-block
+  SHA work scales with changed data (the 0.2 deferral), so the scan stays default-off.
 
 ## CLI
 
@@ -35,6 +46,23 @@ $ echo $?
 Exit codes: `0` identical · `1` differences · `2` error — diff(1)-style, script-friendly.
 `--json` emits the stable `weight-diff/v1` schema (quilt-cell-ready); `--meta-only` skips tensor
 data (fast catalog check); `--chunk-mib N` tunes streaming; `--all` lists equal tensors too.
+0.3.0 flags `--numeric`, `--block-digests`, `--block-digests-max N` add the census/digest JSON
+sections and `RESULT` text lines; **with no 0.3 flags passed the CLI output and JSON are
+byte-identical to 0.2** (pinned by `tests/byte_identity.rs` against the v0.2.0 binary's output).
+
+Worked example — the sft1↔sft2 gemma3 sibling pair from fleet experiment #14 (238 q4_0
+tensors changed, **49,672,313** differing bytes of 1,804,861,440 q4_0 bytes = 2.75%; all 205
+f32 norms and the q6_K `token_embd` byte-identical — the frozen-parameter LoRA signature):
+
+```console
+$ weight-diff sft1.gguf sft2.gguf --json --numeric | jq '.numeric | {changed_tensors, changed_bytes_total, by_dtype: (.by_dtype | keys)}'
+{ "changed_tensors": 238, "changed_bytes_total": 49672313, "by_dtype": ["q4_0"] }
+```
+
+#14's own numpy census (same pair, `data/exp14-task-vector-2026-12-30/diff/census-own.json`)
+produced exactly those numbers; the 0.1 `--numeric`-equivalent pass on this pair did not
+finish in 1 h under GPU-lane contention. The 0.3 streaming census reproduces it in
+minutes at one thread (wall time recorded in CHANGELOG).
 
 ## Library
 

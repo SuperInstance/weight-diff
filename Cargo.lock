@@ -4,13 +4,13 @@ version = 3
 
 [[package]]
 name = "gguf-mmap"
-version = "0.1.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "706c456489ce594f76719b7456291f8cb0f55a4f0ed51af545413974dadeb0aa"
+checksum = "2337772bebfc10c87174e0c59b820565b33cb09ae3f18c842e3121159d872aa0"
 
 [[package]]
 name = "weight-diff"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gguf-mmap",
 ]
