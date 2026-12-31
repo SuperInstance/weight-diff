@@ -11,7 +11,10 @@ Per tensor you get:
   similarity (f64 accumulators);
 - **block stats** (quantized types) — how many q4_K/q6_K/… blocks differ;
 - **structure** — shape/dtype mismatches, tensors present on only one side;
-- **metadata diff** — keys added, removed, changed (rendered values).
+- **metadata diff** — keys added, removed, changed (rendered values);
+- **whole-file content digests** (0.2.0) — `a_sha256` / `b_sha256` in the report and JSON
+  (streaming, 1 MiB chunks) anchor a diff by content, not path; `null` with `--meta-only`,
+  which stays a fast catalog check.
 
 ## CLI
 
@@ -47,10 +50,13 @@ for t in report.tensors.iter().filter(|t| t.status != weight_diff::TensorStatus:
 ## Validation
 
 - Synthetic suite: every `TensorStatus`, exact numeric expectations (RMS/max/sign-flips),
-  quantized block counting, chunk-size invariance, JSON schema smoke.
+  quantized block counting, chunk-size invariance, JSON schema smoke, whole-file digest
+  agreement with `sha256sum(1)` (KAT fallback), `meta_only` digest nulls.
 - Real-model fixtures (skipped gracefully when absent): a 350 MB Q4_K_M self-diff (all tensors
-  byte-identical, digests stable) and a 0.6B BF16 self-diff (cosine exactly 1.0, max_abs 0.0),
-  plus 8 MiB-vs-4 KiB chunking digest invariance on the real file.
+  byte-identical, digests stable), a small real-file self-diff (identical `a_sha256` == `b_sha256`,
+  verdict IDENTICAL, `sha256sum(1)`-verified; override via `WDIFF_SMALL_FIXTURE`), and a 0.6B BF16
+  self-diff (cosine exactly 1.0, max_abs 0.0), plus 8 MiB-vs-4 KiB chunking digest invariance on
+  the real file.
 
 ## Why
 

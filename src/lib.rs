@@ -14,7 +14,11 @@
 //!   (a q4_K edit touches whole 256-element blocks; this counts them);
 //! * **structural mismatch** — shape or dtype differences, tensors present on
 //!   only one side;
-//! * **metadata diff** — keys only in A, only in B, or changed (rendered values).
+//! * **metadata diff** — keys only in A, only in B, or changed (rendered values);
+//! * **whole-file content digests** — `a_sha256`/`b_sha256` (streaming SHA-256
+//!   of each file, 0.2.0) so diff cells can be content-anchored by digest
+//!   instead of path; `None`/`null` under `meta_only`, which stays a fast
+//!   catalog check.
 //!
 //! Use cases: verify a fine-tune changed what it claims (and nothing else),
 //! audit a merge, prove an edit was undone byte-exactly (pair with
@@ -184,6 +188,13 @@ pub struct DiffReport {
     pub tensors: Vec<TensorDiff>,
     /// Aggregate counts.
     pub summary: Summary,
+    /// Whole-file streaming SHA-256 of A (`None` under `meta_only`, which skips
+    /// data passes by design, or if the file becomes unreadable). The content
+    /// anchor for diff cells — grid PoC friction F2: paths alone forced
+    /// basename-slug addresses.
+    pub a_sha256: Option<String>,
+    /// Whole-file streaming SHA-256 of B.
+    pub b_sha256: Option<String>,
 }
 
 impl DiffReport {
@@ -237,11 +248,18 @@ impl DiffReport {
             o.push('}');
         }
         o.push_str(&format!(
-            "],\"summary\":{{\"tensors_total\":{},\"equal\":{},\"bytes_differ\":{},\"shape_differ\":{},\"dtype_differ\":{},\"only_a\":{},\"only_b\":{},\"meta_changed\":{}}}}}",
+            "],\"summary\":{{\"tensors_total\":{},\"equal\":{},\"bytes_differ\":{},\"shape_differ\":{},\"dtype_differ\":{},\"only_a\":{},\"only_b\":{},\"meta_changed\":{}}}",
             self.summary.tensors_total, self.summary.equal, self.summary.bytes_differ,
             self.summary.shape_differ, self.summary.dtype_differ, self.summary.only_a,
             self.summary.only_b, self.summary.meta_changed
         ));
+        // 0.2.0 (grid PoC F2): whole-file content digests, additive tail keys —
+        // every field above serializes byte-identically to 0.1.0.
+        o.push_str(",\"a_sha256\":");
+        o.push_str(&jopt(self.a_sha256.as_deref()));
+        o.push_str(",\"b_sha256\":");
+        o.push_str(&jopt(self.b_sha256.as_deref()));
+        o.push('}');
         o
     }
 }
@@ -261,6 +279,22 @@ impl Default for Options {
     fn default() -> Self {
         Options { numeric: true, chunk_bytes: 8 << 20, meta_only: false }
     }
+}
+
+/// Whole-file streaming SHA-256 (1 MiB chunks; the file never materializes in
+/// RAM — the same promise as the tensor scan). Reuses [`gguf_mmap::Sha256`],
+/// the KAT-verified hasher the per-tensor digests already use.
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut sha = Sha256::new();
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        sha = sha.update(&buf[..n]);
+    }
+    Ok(sha.finish_hex())
 }
 
 /// Compare two GGUF files.
@@ -289,6 +323,15 @@ pub fn diff<A: AsRef<Path>, B: AsRef<Path>>(a: A, b: B, opts: &Options) -> Resul
         }
     }
 
+    // whole-file content digests (grid PoC F2): streaming, 1 MiB chunks.
+    // Skipped under meta_only to keep its fast-catalog-check promise — the
+    // JSON then carries null. Read errors degrade to None, never fail the diff.
+    let (a_sha256, b_sha256) = if opts.meta_only {
+        (None, None)
+    } else {
+        (file_sha256(a.as_ref()).ok(), file_sha256(b.as_ref()).ok())
+    };
+
     let mut report = DiffReport {
         path_a: a.as_ref().to_path_buf(),
         path_b: b.as_ref().to_path_buf(),
@@ -297,6 +340,8 @@ pub fn diff<A: AsRef<Path>, B: AsRef<Path>>(a: A, b: B, opts: &Options) -> Resul
         meta,
         tensors: Vec::new(),
         summary: Summary { meta_changed: 0, ..Default::default() },
+        a_sha256,
+        b_sha256,
     };
     report.summary.meta_changed =
         report.meta.only_a.len() + report.meta.only_b.len() + report.meta.changed.len();

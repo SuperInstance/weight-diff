@@ -165,3 +165,55 @@ fn json_schema_smoke() {
     assert!(j.ends_with('}'));
     cleanup(&[a, b]);
 }
+
+#[test]
+fn whole_file_digests() {
+    // 0.2.0 (grid PoC F2): weight-diff/v1 gains a_sha256/b_sha256 content anchors.
+    let a = Builder::default().write("da");
+    let mut bb = Builder::default();
+    bb.meta_v = 9; // one metadata value differs => whole-file digests must differ
+    let b = bb.write("db");
+
+    // self-diff of identical content: a == b digests, verdict IDENTICAL
+    let rs = diff(&a, &a, &Options::default()).unwrap();
+    assert!(!rs.any_differences());
+    assert!(rs.a_sha256.is_some() && rs.a_sha256 == rs.b_sha256);
+
+    // differing files: digests differ
+    let r = diff(&a, &b, &Options::default()).unwrap();
+    assert!(r.any_differences());
+    assert_ne!(r.a_sha256, r.b_sha256);
+
+    // cross-check against sha256sum(1) when available; else KAT the hasher
+    let sum = |p: &std::path::Path| -> Option<String> {
+        let out = std::process::Command::new("sha256sum").arg(p).output().ok()?;
+        if !out.status.success() { return None; }
+        Some(String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.to_string())
+    };
+    match (sum(&a), sum(&b)) {
+        (Some(sa), Some(sb)) => {
+            assert_eq!(r.a_sha256.as_deref(), Some(sa.as_str()));
+            assert_eq!(r.b_sha256.as_deref(), Some(sb.as_str()));
+        }
+        _ => {
+            // sha256sum unavailable: known-answer test of the hasher itself
+            assert_eq!(
+                gguf_mmap::Sha256::new().update(b"abc").finish_hex(),
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            );
+        }
+    }
+
+    // JSON: additive tail keys, schema still first, object still closes
+    let j = r.to_json(false);
+    assert!(j.starts_with("{\"schema\":\"weight-diff/v1\""));
+    assert!(j.contains(&format!("\"a_sha256\":\"{}\"", r.a_sha256.clone().unwrap())));
+    assert!(j.contains(&format!("\"b_sha256\":\"{}\"", r.b_sha256.clone().unwrap())));
+    assert!(j.ends_with('}'));
+
+    // meta_only keeps its fast-catalog promise: digests are null
+    let rm = diff(&a, &b, &Options { meta_only: true, ..Default::default() }).unwrap();
+    assert!(rm.a_sha256.is_none() && rm.b_sha256.is_none());
+    assert!(rm.to_json(false).contains("\"a_sha256\":null,\"b_sha256\":null"));
+    cleanup(&[a, b]);
+}

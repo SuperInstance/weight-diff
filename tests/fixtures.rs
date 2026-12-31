@@ -20,6 +20,29 @@ fn self_diff_lfm2_all_equal() {
 }
 
 #[test]
+fn self_diff_small_real_file_digests() {
+    // 0.2.0 (grid PoC F2): a real small-file self-diff must yield identical
+    // whole-file digests (a == b), verdict IDENTICAL, and agree with sha256sum(1).
+    // Override the picked file with WDIFF_SMALL_FIXTURE=/path/to/small.gguf.
+    let p = std::env::var("WDIFF_SMALL_FIXTURE").map(PathBuf::from).unwrap_or_else(|_| {
+        PathBuf::from("/home/caseydigennaro/llama.cpp-upstream/models/ggml-vocab-gpt-2.gguf")
+    });
+    if !p.exists() { eprintln!("skip fixture: {}", p.display()); return; }
+    let r = diff(&p, &p, &Options::default()).unwrap();
+    assert!(!r.any_differences(), "self-diff must be IDENTICAL");
+    assert!(r.a_sha256.is_some(), "whole-file digest must be present");
+    assert_eq!(r.a_sha256, r.b_sha256);
+    if let Ok(out) = std::process::Command::new("sha256sum").arg(&p).output() {
+        if out.status.success() {
+            let got = String::from_utf8_lossy(&out.stdout);
+            let want = got.split_whitespace().next().unwrap_or("");
+            assert_eq!(r.a_sha256.as_deref(), Some(want), "digest must match sha256sum(1)");
+        }
+    }
+    eprintln!("small real self-diff: {} tensors, a_sha256={}", r.summary.tensors_total, r.a_sha256.unwrap());
+}
+
+#[test]
 fn self_diff_qwen3_numeric_cosine_one() {
     let p = fixture_dir().join("Qwen3-0.6B-GGUF/qwen3-0.6b-bf16.gguf");
     if !p.exists() { eprintln!("skip fixture: {}", p.display()); return; }
